@@ -12,6 +12,120 @@ interface ActivationHistoryEntry {
   previousDurationMs: number | null
 }
 
+interface OriginInstance {
+  readonly opaque: boolean
+  isSameOrigin(other: OriginInstance): boolean
+  isSameSite(other: OriginInstance): boolean
+}
+
+interface OriginStatic {
+  from(value: unknown): OriginInstance
+}
+
+type ReferrerRelation =
+  | 'same-origin'
+  | 'same-site'
+  | 'cross-origin'
+  | 'opaque'
+  | 'none'
+
+interface AccessSourceInfo {
+  isRedirect: boolean
+  redirectCount: number
+  redirectDurationMs: number | null
+  isReferral: boolean
+  referrer: string
+  referrerRelation: ReferrerRelation
+  hasOpener: boolean
+  navigationType: NavigationTimingType | 'unknown'
+  summaryLabel: string
+  summaryTone: 'redirect' | 'referral' | 'both' | 'direct'
+}
+
+function classifyReferrerRelation(referrer: string): ReferrerRelation {
+  if (!referrer) return 'none'
+
+  try {
+    const OriginApi = (globalThis as { Origin?: OriginStatic }).Origin
+    if (OriginApi) {
+      const referrerOrigin = OriginApi.from(referrer)
+      const currentOrigin = OriginApi.from(window)
+      if (referrerOrigin.opaque || currentOrigin.opaque) return 'opaque'
+      if (referrerOrigin.isSameOrigin(currentOrigin)) return 'same-origin'
+      if (referrerOrigin.isSameSite(currentOrigin)) return 'same-site'
+      return 'cross-origin'
+    }
+
+    const referrerUrl = new URL(referrer)
+    const currentUrl = new URL(window.location.href)
+    if (referrerUrl.origin === 'null' || currentUrl.origin === 'null') {
+      return 'opaque'
+    }
+    return referrerUrl.origin === currentUrl.origin
+      ? 'same-origin'
+      : 'cross-origin'
+  } catch {
+    return 'opaque'
+  }
+}
+
+function detectAccessSource(): AccessSourceInfo {
+  const navEntry =
+    typeof performance !== 'undefined'
+      ? (performance.getEntriesByType('navigation')[0] as
+          | PerformanceNavigationTiming
+          | undefined)
+      : undefined
+
+  const redirectCount = navEntry?.redirectCount ?? 0
+  const redirectDurationMs =
+    navEntry && navEntry.redirectEnd > navEntry.redirectStart
+      ? Math.round(navEntry.redirectEnd - navEntry.redirectStart)
+      : null
+  const isRedirect = redirectCount > 0
+
+  const referrer = typeof document !== 'undefined' ? document.referrer : ''
+  const referrerRelation = classifyReferrerRelation(referrer)
+  const hasOpener = typeof window !== 'undefined' && window.opener !== null
+  const isReferral = referrer.length > 0 || hasOpener
+  const navigationType = navEntry?.type ?? 'unknown'
+
+  let summaryLabel = 'Direct / No Signal'
+  let summaryTone: AccessSourceInfo['summaryTone'] = 'direct'
+
+  if (isRedirect && isReferral) {
+    summaryLabel = 'Redirect & Referral'
+    summaryTone = 'both'
+  } else if (isRedirect) {
+    summaryLabel = 'Redirect'
+    summaryTone = 'redirect'
+  } else if (referrer.length > 0) {
+    summaryLabel =
+      referrerRelation === 'same-origin'
+        ? 'Same-Origin Referral'
+        : referrerRelation === 'same-site'
+          ? 'Same-Site Referral'
+          : 'Cross-Origin Referral'
+    summaryTone = 'referral'
+  } else if (hasOpener) {
+    summaryLabel = 'Referral (Window Opener)'
+    summaryTone = 'referral'
+  }
+
+  return {
+    isRedirect,
+    redirectCount,
+    redirectDurationMs,
+    isReferral,
+    referrer,
+    referrerRelation,
+    hasOpener,
+    navigationType,
+    summaryLabel,
+    summaryTone,
+  }
+}
+
 const ACTIVATION_EVENTS = [
   'pointerdown',
   'pointerup',
@@ -40,6 +154,9 @@ function formatDuration(durationMs: number | null): string {
 }
 
 function Home() {
+  const [accessSource, setAccessSource] = useState<AccessSourceInfo | null>(
+    null,
+  )
   const [isSupported, setIsSupported] = useState<boolean | null>(null)
   const [isActive, setIsActive] = useState<boolean | null>(null)
   const [hasBeenActive, setHasBeenActive] = useState<boolean | null>(null)
@@ -49,6 +166,10 @@ function Home() {
   const lastHasBeenActiveRef = useRef<boolean | null>(null)
   const lastTimestampRef = useRef<number | null>(null)
   const nextIdRef = useRef(0)
+
+  useEffect(() => {
+    setAccessSource(detectAccessSource())
+  }, [])
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('userActivation' in navigator)) {
@@ -132,6 +253,123 @@ function Home() {
       </p>
 
       <div className="mt-8 max-w-4xl rounded-lg border border-slate-200 bg-slate-50 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="text-xl font-semibold text-slate-900">
+            Access Source (Redirect / Referral)
+          </h2>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold ${
+                accessSource?.summaryTone === 'both'
+                  ? 'bg-purple-100 text-purple-900'
+                  : accessSource?.summaryTone === 'redirect'
+                    ? 'bg-amber-100 text-amber-900'
+                    : accessSource?.summaryTone === 'referral'
+                      ? 'bg-indigo-100 text-indigo-900'
+                      : 'bg-slate-200 text-slate-800'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2.5 w-2.5 rounded-full ${
+                  accessSource?.summaryTone === 'both'
+                    ? 'bg-purple-600'
+                    : accessSource?.summaryTone === 'redirect'
+                      ? 'bg-amber-600'
+                      : accessSource?.summaryTone === 'referral'
+                        ? 'bg-indigo-600'
+                        : 'bg-slate-500'
+                }`}
+              />
+              {accessSource ? accessSource.summaryLabel : 'Checking...'}
+            </span>
+
+            {accessSource && (
+              <>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    accessSource.isRedirect
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Redirect: {accessSource.isRedirect ? 'Yes' : 'No'}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    accessSource.isReferral
+                      ? 'bg-indigo-100 text-indigo-900'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Referral: {accessSource.isReferral ? 'Yes' : 'No'}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-md border border-slate-200 bg-white p-3">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              HTTP Redirect (<code>redirectCount</code>)
+            </dt>
+            <dd className="mt-1 font-mono text-sm text-slate-900">
+              {accessSource === null
+                ? 'Checking...'
+                : accessSource.isRedirect
+                  ? `Yes (${accessSource.redirectCount} hop${accessSource.redirectCount === 1 ? '' : 's'}${accessSource.redirectDurationMs !== null ? `, ${accessSource.redirectDurationMs}ms` : ''})`
+                  : 'No (0)'}
+            </dd>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-white p-3">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Referrer (<code>document.referrer</code>)
+            </dt>
+            <dd className="mt-1 break-all font-mono text-sm text-slate-900">
+              {accessSource === null
+                ? 'Checking...'
+                : accessSource.referrer
+                  ? `${accessSource.referrer} (${accessSource.referrerRelation})`
+                  : 'None (empty)'}
+            </dd>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-white p-3">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Navigation Type
+            </dt>
+            <dd className="mt-1 font-mono text-sm text-slate-900">
+              {accessSource ? accessSource.navigationType : 'Checking...'}
+            </dd>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-white p-3">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Window Opener (<code>window.opener</code>)
+            </dt>
+            <dd className="mt-1 font-mono text-sm text-slate-900">
+              {accessSource === null
+                ? 'Checking...'
+                : accessSource.hasOpener
+                  ? 'Present'
+                  : 'None'}
+            </dd>
+          </div>
+        </dl>
+
+        <p className="mt-3 text-xs text-slate-500">
+          Note: Browsers report <code>redirectCount</code> as <code>0</code> if
+          any hop in a redirect chain is cross-origin, and{' '}
+          <code>document.referrer</code> is empty when stripped by{' '}
+          <code>Referrer-Policy</code> or <code>rel=&quot;noreferrer&quot;</code>
+          .
+        </p>
+      </div>
+
+      <div className="mt-6 max-w-4xl rounded-lg border border-slate-200 bg-slate-50 p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-xl font-semibold text-slate-900">
             <code>navigator.userActivation</code> Status
