@@ -1,0 +1,274 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+
+export const Route = createFileRoute('/')({ component: Home })
+
+interface ActivationHistoryEntry {
+  id: number
+  isActive: boolean
+  hasBeenActive: boolean
+  timestamp: number
+  trigger: string
+  previousDurationMs: number | null
+}
+
+const ACTIVATION_EVENTS = [
+  'pointerdown',
+  'pointerup',
+  'mousedown',
+  'keydown',
+  'touchend',
+  'click',
+] as const
+
+function formatTimestamp(timestamp: number): string {
+  const date = new Date(timestamp)
+  const time = date.toLocaleTimeString(undefined, {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+  const ms = String(date.getMilliseconds()).padStart(3, '0')
+  return `${time}.${ms}`
+}
+
+function formatDuration(durationMs: number | null): string {
+  if (durationMs === null) return '—'
+  if (durationMs < 1000) return `${durationMs}ms`
+  return `${(durationMs / 1000).toFixed(2)}s`
+}
+
+function Home() {
+  const [isSupported, setIsSupported] = useState<boolean | null>(null)
+  const [isActive, setIsActive] = useState<boolean | null>(null)
+  const [hasBeenActive, setHasBeenActive] = useState<boolean | null>(null)
+  const [history, setHistory] = useState<ActivationHistoryEntry[]>([])
+
+  const lastActiveRef = useRef<boolean | null>(null)
+  const lastHasBeenActiveRef = useRef<boolean | null>(null)
+  const lastTimestampRef = useRef<number | null>(null)
+  const nextIdRef = useRef(0)
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('userActivation' in navigator)) {
+      setIsSupported(false)
+      return
+    }
+
+    setIsSupported(true)
+
+    const recordIfChanged = (source: string) => {
+      const currentActive = navigator.userActivation.isActive
+      const currentHasBeenActive = navigator.userActivation.hasBeenActive
+      if (
+        lastActiveRef.current === currentActive &&
+        lastHasBeenActiveRef.current === currentHasBeenActive
+      ) {
+        return
+      }
+
+      const now = Date.now()
+      const previousDurationMs =
+        lastTimestampRef.current === null
+          ? null
+          : now - lastTimestampRef.current
+      const trigger =
+        source === 'poll'
+          ? lastActiveRef.current === true && !currentActive
+            ? 'expired'
+            : 'poll'
+          : source
+
+      lastActiveRef.current = currentActive
+      lastHasBeenActiveRef.current = currentHasBeenActive
+      lastTimestampRef.current = now
+      nextIdRef.current += 1
+
+      const entry: ActivationHistoryEntry = {
+        id: nextIdRef.current,
+        isActive: currentActive,
+        hasBeenActive: currentHasBeenActive,
+        timestamp: now,
+        trigger,
+        previousDurationMs,
+      }
+
+      setIsActive(currentActive)
+      setHasBeenActive(currentHasBeenActive)
+      setHistory((prev) => [entry, ...prev])
+    }
+
+    recordIfChanged('initial')
+
+    const handleEvent = (event: Event) => {
+      recordIfChanged(event.type)
+    }
+
+    for (const eventName of ACTIVATION_EVENTS) {
+      window.addEventListener(eventName, handleEvent, {
+        capture: true,
+        passive: true,
+      })
+    }
+
+    const intervalId = window.setInterval(() => {
+      recordIfChanged('poll')
+    }, 50)
+
+    return () => {
+      for (const eventName of ACTIVATION_EVENTS) {
+        window.removeEventListener(eventName, handleEvent, { capture: true })
+      }
+      window.clearInterval(intervalId)
+    }
+  }, [])
+
+  return (
+    <div className="p-8">
+      <h1 className="text-4xl font-bold">Welcome to TanStack Start</h1>
+      <p className="mt-4 text-lg">
+        Edit <code>src/routes/index.tsx</code> to get started.
+      </p>
+
+      <div className="mt-8 max-w-4xl rounded-lg border border-slate-200 bg-slate-50 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="text-xl font-semibold text-slate-900">
+            <code>navigator.userActivation</code> Status
+          </h2>
+
+          {isSupported === false ? (
+            <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900">
+              Unsupported in this browser
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold ${
+                  isActive
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    isActive ? 'bg-emerald-600' : 'bg-slate-500'
+                  }`}
+                />
+                <code>isActive</code>:{' '}
+                {isActive === null ? 'checking...' : String(isActive)}
+              </span>
+
+              <span
+                className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold ${
+                  hasBeenActive
+                    ? 'bg-sky-100 text-sky-900'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    hasBeenActive ? 'bg-sky-600' : 'bg-slate-500'
+                  }`}
+                />
+                <code>hasBeenActive</code>:{' '}
+                {hasBeenActive === null
+                  ? 'checking...'
+                  : String(hasBeenActive)}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <p className="mt-2 text-sm text-slate-600">
+          Interact with the page (click, tap, or press a key) to trigger
+          transient (<code>isActive</code>) and sticky (
+          <code>hasBeenActive</code>) user activation. Total recorded entries:{' '}
+          {history.length}
+        </p>
+
+        <div className="mt-4 overflow-x-auto rounded-md border border-slate-200 bg-white">
+          <table className="w-full border-collapse text-left text-sm">
+            <caption className="sr-only">
+              Historical navigator.userActivation isActive and hasBeenActive
+              status transitions
+            </caption>
+            <thead className="border-b border-slate-200 bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-700">
+              <tr>
+                <th scope="col" className="px-4 py-2.5">
+                  #
+                </th>
+                <th scope="col" className="px-4 py-2.5">
+                  isActive
+                </th>
+                <th scope="col" className="px-4 py-2.5">
+                  hasBeenActive
+                </th>
+                <th scope="col" className="px-4 py-2.5">
+                  Timestamp
+                </th>
+                <th scope="col" className="px-4 py-2.5">
+                  Trigger
+                </th>
+                <th scope="col" className="px-4 py-2.5">
+                  Prev State Duration
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {history.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-4 py-4 text-center text-slate-500"
+                  >
+                    No historical data recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                history.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-2 font-mono text-slate-600">
+                      {entry.id}
+                    </td>
+                    <td className="px-4 py-2 font-mono font-semibold">
+                      <span
+                        className={
+                          entry.isActive ? 'text-emerald-700' : 'text-slate-700'
+                        }
+                      >
+                        {String(entry.isActive)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 font-mono font-semibold">
+                      <span
+                        className={
+                          entry.hasBeenActive
+                            ? 'text-sky-700'
+                            : 'text-slate-700'
+                        }
+                      >
+                        {String(entry.hasBeenActive)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-700">
+                      {formatTimestamp(entry.timestamp)}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-700">
+                      {entry.trigger}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-600">
+                      {formatDuration(entry.previousDurationMs)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
