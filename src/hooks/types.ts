@@ -43,15 +43,6 @@ export interface AgentDetectionOptions {
 	) => void;
 }
 
-export interface AgentDetectionOptions {
-	/** Half-life (ms) for transient behavioral signals. Defaults to 30_000 (30s). */
-	decayHalfLifeMs?: number;
-	/** Polling/recompute interval (ms). Defaults to 1_000. */
-	recomputeIntervalMs?: number;
-	/** Optional silent telemetry callback invoked whenever the score updates. */
-	onTelemetry?: (snapshot: Omit<AgentDetectionResult, "recordTrapHit" | "reset">) => void;
-}
-
 export interface AgentDetectionResult {
 	signals: AgentSignal[];
 	/** Live Noisy-OR combined score, 0–100 */
