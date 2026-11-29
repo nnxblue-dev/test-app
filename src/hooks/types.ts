@@ -1,48 +1,108 @@
 /**
- * Shared types for the AI-agent detection prototype.
+ * Shared types and marker catalogs for the AI-agent detection hook.
  *
- * This is a heuristic *scoring* system, not a gate. No single signal below
- * is reliable on its own — extension-driven agents (Claude in Chrome,
- * Perplexity Comet, OpenAI Atlas) run inside the user's real, authenticated
- * Chrome, so header/UA/webdriver checks that catch classic bots mostly miss
- * them. Combine everything into a score and act on thresholds, not booleans.
+ * This is a heuristic *scoring* system, not a hard gate. No single signal
+ * is reliable on its own — extension- and CDP-driven agents (Claude in
+ * Chrome, Perplexity Comet, OpenAI Operator/Atlas, Browser-Use, Playwright
+ * MCP) run inside the user's real, authenticated Chrome profile, so classic
+ * bot checks (`navigator.webdriver`, missing plugins) often stay quiet.
+ * Combine multiple orthogonal layers (automation globals, DOM side-effects,
+ * interaction physics, and canary traps) with Noisy-OR probability fusion.
  */
 
-export type SignalCategory = 'network' | 'automation' | 'dom' | 'behavioral';
+export type SignalCategory = "automation" | "dom" | "behavioral" | "trap";
+
+export type AgentVerdict = "human" | "uncertain" | "likely-agent";
 
 export interface AgentSignal {
-  /** stable machine id, e.g. "webdriver-flag" */
-  id: string;
-  /** human label shown in the UI */
-  label: string;
-  category: SignalCategory;
-  /** 0-1, how much this signal should move the overall score if active */
-  weight: number;
-  /** whether this signal is currently firing */
-  active: boolean;
-  /** free-text detail for debugging / audit logs */
-  detail?: string;
+	/** Stable machine id, e.g. "webdriver-flag" */
+	id: string;
+	/** Human-readable label shown in debug/admin UI */
+	label: string;
+	category: SignalCategory;
+	/** Base probability weight (0–1) when freshly triggered */
+	weight: number;
+	/** Current decay-adjusted weight (0–1) contributing to live score */
+	effectiveWeight: number;
+	/** Whether this signal is currently contributing to the live score */
+	active: boolean;
+	/** Epoch timestamp (ms) when this signal last fired */
+	lastTriggeredAt?: number;
+	/** Free-text diagnostic detail for debugging / audit logs */
+	detail?: string;
+}
+
+export interface AgentDetectionOptions {
+	/** Half-life (ms) for transient behavioral signals. Defaults to 30_000 (30s). */
+	decayHalfLifeMs?: number;
+	/** Polling/recompute interval (ms). Defaults to 1_000. */
+	recomputeIntervalMs?: number;
+	/** Optional silent telemetry callback invoked whenever the score updates. */
+	onTelemetry?: (
+		snapshot: Omit<AgentDetectionResult, "recordTrapHit" | "reset">,
+	) => void;
+}
+
+export interface AgentDetectionOptions {
+	/** Half-life (ms) for transient behavioral signals. Defaults to 30_000 (30s). */
+	decayHalfLifeMs?: number;
+	/** Polling/recompute interval (ms). Defaults to 1_000. */
+	recomputeIntervalMs?: number;
+	/** Optional silent telemetry callback invoked whenever the score updates. */
+	onTelemetry?: (snapshot: Omit<AgentDetectionResult, "recordTrapHit" | "reset">) => void;
 }
 
 export interface AgentDetectionResult {
-  signals: AgentSignal[];
-  /** weighted sum of active signals, 0-100 */
-  score: number;
-  verdict: 'human' | 'uncertain' | 'likely-agent';
-  /** ISO timestamp of the last recompute */
-  lastUpdated: string;
+	signals: AgentSignal[];
+	/** Live Noisy-OR combined score, 0–100 */
+	score: number;
+	/** Highest score observed during this page session, 0–100 */
+	peakScore: number;
+	/** Verdict derived from live/session evidence */
+	verdict: AgentVerdict;
+	/** ISO timestamp of the last recompute */
+	lastUpdated: string;
+	/** Manually record an interaction with a canary / honeypot control */
+	recordTrapHit: (detail?: string) => void;
+	/** Clear accumulated behavioral/trap history (useful for testing) */
+	reset: () => void;
 }
 
 /**
- * Known DOM markers injected by specific agent extensions when they are
- * *actively* controlling the page (not merely installed). These are
- * vendor-specific, unofficial, and will drift as vendors ship updates —
- * treat this list as a starting point to maintain, not a finished one.
+ * Known DOM markers injected by specific agent extensions or frameworks when
+ * they are *actively* controlling or annotating the page.
  */
 export const KNOWN_AGENT_DOM_MARKERS: { vendor: string; selector: string }[] = [
-  // Claude in Chrome shows a "Stop" control while it is driving the page.
-  { vendor: 'claude-in-chrome', selector: '#claude-agent-stop-container' },
-  { vendor: 'claude-in-chrome', selector: '#claude-agent-animation-styles' },
-  // Add other vendors' observed markers here as you discover them, e.g.:
-  // { vendor: 'perplexity-comet', selector: '[data-comet-agent-active]' },
+	{ vendor: "claude-in-chrome", selector: "#claude-agent-stop-container" },
+	{ vendor: "claude-in-chrome", selector: "#claude-agent-animation-styles" },
+	{ vendor: "perplexity-comet", selector: "[data-comet-agent-active]" },
+	{ vendor: "playwright-overlay", selector: "x-pw-glass" },
+	{ vendor: "browser-use", selector: "#playwright-highlight-container" },
+	{ vendor: "skyvern-som", selector: "[data-skyvern-id]" },
+];
+
+/**
+ * Attribute prefixes stamped onto interactive elements by DOM/AXTree agents
+ * while indexing actionable controls.
+ */
+export const KNOWN_AGENT_ATTRIBUTE_PREFIXES: string[] = [
+	"data-agent-",
+	"data-pw-",
+	"data-playwright-",
+	"data-browser-use-",
+	"data-stagehand-",
+	"__playwright",
+];
+
+/**
+ * Global window properties left behind by browser automation runtimes.
+ */
+export const KNOWN_AUTOMATION_GLOBALS: string[] = [
+	"__playwright__binding__",
+	"__pwInitScripts",
+	"domAutomation",
+	"domAutomationController",
+	"_phantom",
+	"__nightmare",
+	"callPhantom",
 ];
