@@ -90,6 +90,7 @@ export function useAgentDetection(
 		const nav = navigator as Navigator & {
 			webdriver?: boolean;
 			pdfViewerEnabled?: boolean;
+			languages?: readonly string[];
 			userAgentData?: {
 				brands?: { brand: string; version: string }[];
 				mobile?: boolean;
@@ -203,6 +204,54 @@ export function useAgentDetection(
 				!isChromium || isMobile
 					? `skipped (${isMobile ? "mobile" : "non-Chromium"})`
 					: `plugins: ${pluginCount}, pdfViewer: ${String(nav.pdfViewerEnabled)}`,
+		});
+
+		// 4b. Headless GPU — WebGL exposes a software rasterizer (SwiftShader/llvmpipe/Mesa).
+		//     Passive: fires on load without any interaction, catching scrape-and-leave bots.
+		const headlessRenderer = detectHeadlessRenderer();
+		result.push({
+			id: "headless-gpu",
+			label: "WebGL reports a software/headless renderer",
+			category: "automation",
+			weight: 0.4,
+			effectiveWeight: headlessRenderer ? 0.4 : 0,
+			active: headlessRenderer !== null,
+			detail: headlessRenderer ?? getWebglRenderer() ?? "unavailable",
+		});
+
+		// 4c. Headless / automation User-Agent substring (HeadlessChrome, Electron, PhantomJS)
+		const headlessUa = /HeadlessChrome|PhantomJS|SlimerJS|Electron/i.exec(
+			nav.userAgent,
+		);
+		result.push({
+			id: "headless-ua",
+			label: "User-Agent advertises a headless/automation runtime",
+			category: "automation",
+			weight: 0.5,
+			effectiveWeight: headlessUa ? 0.5 : 0,
+			active: headlessUa !== null,
+			detail: headlessUa ? headlessUa[0] : "none",
+		});
+
+		// 4d. Empty navigator.languages — headless Chrome defaults to an empty list.
+		//     Gated on Chromium desktop to avoid flagging privacy-hardened browsers.
+		const languages = nav.languages;
+		const emptyLanguages =
+			isChromium &&
+			!isMobile &&
+			Array.isArray(languages) &&
+			languages.length === 0;
+		result.push({
+			id: "empty-languages",
+			label: "Desktop Chromium reports empty navigator.languages",
+			category: "automation",
+			weight: 0.2,
+			effectiveWeight: emptyLanguages ? 0.2 : 0,
+			active: emptyLanguages,
+			detail:
+				!isChromium || isMobile
+					? `skipped (${isMobile ? "mobile" : "non-Chromium"})`
+					: `languages: [${(languages ?? []).join(", ")}]`,
 		});
 
 		// 5. Known vendor DOM / ShadowRoot control markers
@@ -750,6 +799,45 @@ function detectAutomationGlobal(): string | null {
 		if (/^\$?cdc_/i.test(prop)) return `document.${prop}`;
 	}
 	return null;
+}
+
+// WebGL context creation is relatively expensive, so the unmasked renderer
+// string is read once and memoized for the lifetime of the page.
+let cachedWebglRenderer: string | null | undefined;
+
+function getWebglRenderer(): string | null {
+	if (cachedWebglRenderer !== undefined) return cachedWebglRenderer;
+	if (typeof document === "undefined") {
+		cachedWebglRenderer = null;
+		return null;
+	}
+	try {
+		const canvas = document.createElement("canvas");
+		const gl = (canvas.getContext("webgl") ||
+			canvas.getContext("experimental-webgl")) as WebGLRenderingContext | null;
+		if (!gl) {
+			cachedWebglRenderer = null;
+			return null;
+		}
+		const ext = gl.getExtension("WEBGL_debug_renderer_info");
+		cachedWebglRenderer = ext
+			? (gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) as string)
+			: (gl.getParameter(gl.RENDERER) as string);
+	} catch {
+		cachedWebglRenderer = null;
+	}
+	return cachedWebglRenderer ?? null;
+}
+
+/** Returns the renderer string when it names a software rasterizer used by headless browsers. */
+function detectHeadlessRenderer(): string | null {
+	const renderer = getWebglRenderer();
+	if (!renderer) return null;
+	return /swiftshader|llvmpipe|mesa offscreen|software|microsoft basic render/i.test(
+		renderer,
+	)
+		? renderer
+		: null;
 }
 
 function queryLightOrOpenShadow(selector: string): boolean {
