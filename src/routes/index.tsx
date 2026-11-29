@@ -7,9 +7,11 @@ export const Route = createFileRoute('/')({ component: Home })
 
 
 export default function Home(): React.ReactElement {
+  const [count, setCount] = useState<number>();
   return (
     <div style={{ padding: 24 }}>
       <h1 style={{ fontSize: 20 }}>Agent detection prototype</h1>
+      <a href='' onClick={()=>{setCount(1)}}></a>
       <p style={{ color: '#555', maxWidth: 520 }}>
         Move your mouse and click around the page, then watch the signals below update
         every 1.5s. On a normal human session most signals should stay quiet; opening this
@@ -33,7 +35,7 @@ const VERDICT_STYLES: Record<string, { bg: string; fg: string; label: string }> 
  * internal/admin view or a dev-tools panel — not something you'd normally
  * show to the visitor whose session is being scored.
  */
-export function AgentDetectionPanel(): React.ReactElement {
+export function AgentDetectionPanel({count}): React.ReactElement {
   const { signals, score, verdict, lastUpdated } = useAgentDetection();
   const style = VERDICT_STYLES[verdict];
 
@@ -65,6 +67,8 @@ export function AgentDetectionPanel(): React.ReactElement {
           }}
         />
       </div>
+
+      {count===1?<div>muse</div>:null}
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
