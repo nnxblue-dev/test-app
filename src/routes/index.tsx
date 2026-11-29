@@ -11,14 +11,14 @@ export default function Home(): React.ReactElement {
   return (
     <div style={{ padding: 24 }}>
       <h1 style={{ fontSize: 20 }}>Agent detection prototype</h1>
-      <a href='' onClick={()=>{setCount(1)}}></a>
+      <a href='/internal/catalouge' rel='nofollow' tabIndex={-1} aria-hidden={true}  onClick={()=>{setCount(1)}} style={{position: 'absolute', left:'-99999px', width:'1px', height:'1px', opacity:'0.01', overflow:'hidden' }}></a>
       <p style={{ color: '#555', maxWidth: 520 }}>
         Move your mouse and click around the page, then watch the signals below update
         every 1.5s. On a normal human session most signals should stay quiet; opening this
         page through a headless/automated Chrome will usually flip the automation-category
         signals on.
       </p>
-      <AgentDetectionPanel />
+      <AgentDetectionPanel count={count}/>
     </div>
   );
 }
