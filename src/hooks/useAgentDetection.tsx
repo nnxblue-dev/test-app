@@ -67,6 +67,11 @@ export function useAgentDetection(
 	const lastKeydownAt = useRef<number>(0);
 	const lastClipboardOrImeAt = useRef<number>(0);
 
+	// Decoy elements: the host page renders them out of human reach and attaches these refs
+	const trapLinkRef = useRef<HTMLAnchorElement | null>(null);
+	const trapFieldRef = useRef<HTMLInputElement | null>(null);
+	const lastTrapFieldValue = useRef<string>("");
+
 	const domMarkerSeen = useRef<string | null>(null);
 	const domAnnotationSeen = useRef<string | null>(null);
 	const transientTriggers = useRef<Map<string, TriggerRecord>>(new Map());
@@ -81,10 +86,26 @@ export function useAgentDetection(
 		});
 	}, []);
 
+	// Reads the live value, so scripted `input.value = ...` writes that fire no event
+	// are still caught. Returns true when a new fill was recorded.
+	const checkTrapField = useCallback(() => {
+		const value = trapFieldRef.current?.value ?? "";
+		if (value === lastTrapFieldValue.current) return false;
+		lastTrapFieldValue.current = value;
+		if (!value) return false;
+		markTransient(
+			"honeypot-field-filled",
+			`hidden form field filled with ${value.length} chars`,
+		);
+		return true;
+	}, [markTransient]);
+
 	const computeSignals = useCallback((): AgentSignal[] => {
 		if (typeof window === "undefined" || typeof navigator === "undefined") {
 			return [];
 		}
+
+		checkTrapField();
 
 		const now = Date.now();
 		const nav = navigator as Navigator & {
@@ -361,11 +382,22 @@ export function useAgentDetection(
 			),
 		);
 
-		// 14. Canary / honeypot trap interaction
+		// 14. Off-screen decoy link
 		result.push(
 			resolveTransient(
-				"canary-trap-triggered",
-				"Hidden agent canary / honeypot control activated",
+				"decoy-link-clicked",
+				"Hidden decoy link activated",
+				"trap",
+				0.65,
+				"untouched",
+			),
+		);
+
+		// 15. Off-screen honeypot form field
+		result.push(
+			resolveTransient(
+				"honeypot-field-filled",
+				"Hidden honeypot form field filled",
 				"trap",
 				0.65,
 				"untouched",
@@ -373,7 +405,7 @@ export function useAgentDetection(
 		);
 
 		return result;
-	}, [decayHalfLifeMs]);
+	}, [decayHalfLifeMs, checkTrapField]);
 
 	const refreshNow = useCallback(() => {
 		const nextSignals = computeSignals();
@@ -398,14 +430,6 @@ export function useAgentDetection(
 		}
 	}, [computeSignals]);
 
-	const recordTrapHit = useCallback(
-		(detail = "hidden canary control activated") => {
-			markTransient("canary-trap-triggered", detail);
-			refreshNow();
-		},
-		[markTransient, refreshNow],
-	);
-
 	const reset = useCallback(() => {
 		pointerSamples.current = [];
 		linearStrokeCount.current = 0;
@@ -418,6 +442,8 @@ export function useAgentDetection(
 		domMarkerSeen.current = null;
 		domAnnotationSeen.current = null;
 		transientTriggers.current.clear();
+		if (trapFieldRef.current) trapFieldRef.current.value = "";
+		lastTrapFieldValue.current = "";
 		peakScoreRef.current = 0;
 		refreshNow();
 	}, [refreshNow]);
@@ -576,6 +602,12 @@ export function useAgentDetection(
 
 			checkUnfocused("click");
 
+			// Traps refresh immediately so telemetry is sent before a bot can leave
+			if (trapLinkRef.current?.contains(e.target as Node)) {
+				markTransient("decoy-link-clicked", "clicked hidden decoy link");
+				refreshNow();
+			}
+
 			const now = performance.now();
 			clickTimestamps.current.push(now);
 			if (clickTimestamps.current.length > MAX_CLICK_TIMESTAMPS) {
@@ -659,6 +691,10 @@ export function useAgentDetection(
 		};
 
 		const onInput = (e: Event) => {
+			if (e.target === trapFieldRef.current && checkTrapField()) {
+				refreshNow();
+			}
+
 			if (!e.isTrusted) {
 				markTransient("untrusted-input-event", "untrusted input event");
 				return;
@@ -728,7 +764,7 @@ export function useAgentDetection(
 			});
 			window.removeEventListener("input", onInput, { capture: true });
 		};
-	}, [markTransient]);
+	}, [markTransient, checkTrapField, refreshNow]);
 
 	// --- Periodic recompute ---
 	useEffect(() => {
@@ -745,7 +781,8 @@ export function useAgentDetection(
 		peakScore,
 		verdict,
 		lastUpdated,
-		recordTrapHit,
+		trapLinkRef,
+		trapFieldRef,
 		reset,
 	};
 }

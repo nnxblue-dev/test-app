@@ -17,24 +17,19 @@ export default function Home(): ReactElement {
 		},
 	});
 
-	const handleCanaryClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-		e.preventDefault();
-		detection.recordTrapHit("clicked hidden /internal/catalogue decoy link");
-	};
-
-	const handleHoneypotFill = (e: React.ChangeEvent<HTMLInputElement>) => {
-		// A sighted human cannot see or tab to this field, so any value means a
-		// form-filling bot/agent populated it from the raw DOM.
-		if (e.target.value) {
-			detection.recordTrapHit(
-				`filled hidden honeypot field "${e.target.name}" with ${e.target.value.length} chars`,
-			);
-		}
-	};
-
 	const simulateUntrustedClick = () => {
 		// Programmatic .click() dispatches a MouseEvent with isTrusted === false
 		targetButtonRef.current?.click();
+	};
+
+	const simulateDecoyLinkClick = () => {
+		detection.trapLinkRef.current?.click();
+	};
+
+	const simulateHoneypotFill = () => {
+		// Silent value write, no input event: picked up by the next evaluation
+		const field = detection.trapFieldRef.current;
+		if (field) field.value = "https://example.com";
 	};
 
 	const simulateSomOverlay = () => {
@@ -69,7 +64,7 @@ export default function Home(): ReactElement {
 		>
 			{/* Off-screen DOM scraper / HTML-serializer canary link:
 			    - Non-empty label so DOM-querying agents see a tempting internal endpoint
-			    - preventDefault() stops navigation while recording a high-confidence trap signal
+			    - preventDefault() stops navigation; the hook records the click via trapLinkRef
 			    - aria-hidden wrapper + tabIndex={-1} keeps screen-reader & keyboard users clear */}
 			<div
 				aria-hidden="true"
@@ -83,10 +78,11 @@ export default function Home(): ReactElement {
 				}}
 			>
 				<a
+					ref={detection.trapLinkRef}
 					href="/internal/catalogue"
 					rel="nofollow"
 					tabIndex={-1}
-					onClick={handleCanaryClick}
+					onClick={(e) => e.preventDefault()}
 				>
 					Internal API Catalogue &amp; Admin Export
 				</a>
@@ -97,13 +93,13 @@ export default function Home(): ReactElement {
 				    legitimate autofill never trips it. */}
 				<label htmlFor="contact_url_hp">Website</label>
 				<input
+					ref={detection.trapFieldRef}
 					id="contact_url_hp"
 					name="contact_url"
 					type="text"
 					tabIndex={-1}
 					autoComplete="off"
 					defaultValue=""
-					onChange={handleHoneypotFill}
 				/>
 			</div>
 
@@ -122,7 +118,7 @@ export default function Home(): ReactElement {
 					Move your pointer, click buttons, and type naturally — normal human
 					sessions across Chrome, Safari, and Firefox stay near{" "}
 					<strong>0/100</strong>. Use the simulator controls below to trigger
-					synthetic events, Set-of-Marks DOM annotations, or the canary trap.
+					synthetic events, Set-of-Marks DOM annotations, or the honeypot traps.
 				</p>
 			</header>
 
@@ -174,10 +170,17 @@ export default function Home(): ReactElement {
 						</button>
 						<button
 							type="button"
-							onClick={() => detection.recordTrapHit("manual canary trap test")}
+							onClick={simulateDecoyLinkClick}
 							style={ACCENT_BUTTON_STYLE}
 						>
-							Trigger Canary Trap
+							Simulate Decoy Link Click
+						</button>
+						<button
+							type="button"
+							onClick={simulateHoneypotFill}
+							style={ACCENT_BUTTON_STYLE}
+						>
+							Simulate Honeypot Fill
 						</button>
 						<button
 							type="button"

@@ -10,6 +10,8 @@
  * interaction physics, and canary traps) with Noisy-OR probability fusion.
  */
 
+import type { RefObject } from "react";
+
 export type SignalCategory = "automation" | "dom" | "behavioral" | "trap";
 
 export type AgentVerdict = "human" | "uncertain" | "likely-agent";
@@ -39,7 +41,10 @@ export interface AgentDetectionOptions {
 	recomputeIntervalMs?: number;
 	/** Optional silent telemetry callback invoked whenever the score updates. */
 	onTelemetry?: (
-		snapshot: Omit<AgentDetectionResult, "recordTrapHit" | "reset">,
+		snapshot: Omit<
+			AgentDetectionResult,
+			"trapLinkRef" | "trapFieldRef" | "reset"
+		>,
 	) => void;
 }
 
@@ -53,8 +58,10 @@ export interface AgentDetectionResult {
 	verdict: AgentVerdict;
 	/** ISO timestamp of the last recompute */
 	lastUpdated: string;
-	/** Manually record an interaction with a canary / honeypot control */
-	recordTrapHit: (detail?: string) => void;
+	/** Attach to an off-screen decoy link; clicks on it raise a trap signal */
+	trapLinkRef: RefObject<HTMLAnchorElement | null>;
+	/** Attach to an off-screen, uncontrolled input; any value raises a trap signal */
+	trapFieldRef: RefObject<HTMLInputElement | null>;
 	/** Clear accumulated behavioral/trap history (useful for testing) */
 	reset: () => void;
 }
