@@ -22,6 +22,16 @@ export default function Home(): ReactElement {
 		detection.recordTrapHit("clicked hidden /internal/catalogue decoy link");
 	};
 
+	const handleHoneypotFill = (e: React.ChangeEvent<HTMLInputElement>) => {
+		// A sighted human cannot see or tab to this field, so any value means a
+		// form-filling bot/agent populated it from the raw DOM.
+		if (e.target.value) {
+			detection.recordTrapHit(
+				`filled hidden honeypot field "${e.target.name}" with ${e.target.value.length} chars`,
+			);
+		}
+	};
+
 	const simulateUntrustedClick = () => {
 		// Programmatic .click() dispatches a MouseEvent with isTrusted === false
 		targetButtonRef.current?.click();
@@ -80,6 +90,21 @@ export default function Home(): ReactElement {
 				>
 					Internal API Catalogue &amp; Admin Export
 				</a>
+
+				{/* Honeypot form field: a tempting-looking input that autofill and
+				    form-filling agents will populate, but which no sighted/keyboard
+				    user can reach. autoComplete="off" keeps password managers out so
+				    legitimate autofill never trips it. */}
+				<label htmlFor="contact_url_hp">Website</label>
+				<input
+					id="contact_url_hp"
+					name="contact_url"
+					type="text"
+					tabIndex={-1}
+					autoComplete="off"
+					defaultValue=""
+					onChange={handleHoneypotFill}
+				/>
 			</div>
 
 			<header style={{ marginBottom: 20 }}>
